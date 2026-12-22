@@ -1,0 +1,36 @@
+name: Windows desktop checks
+on:
+  push:
+    branches: [rechat-windows-qa-120]
+permissions: {}
+jobs:
+  desktop:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - name: Check Electron and Windows microphone pipeline
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Invoke-WebRequest https://github.com/electron/electron/releases/download/v45.8.2/electron-v45.8.2-win32-x64.zip -OutFile runtime.zip
+          if ((Get-FileHash runtime.zip).Hash -ne '995589212d0daceb6e37e828dcc565765c343aba9bf2b7acbc4f912c8b1be3b3'){throw 'Unexpected runtime'}
+          Expand-Archive runtime.zip runtime
+          @'
+          const {app,BrowserWindow}=require('electron')
+          app.commandLine.appendSwitch('use-fake-device-for-media-stream')
+          app.commandLine.appendSwitch('use-fake-ui-for-media-stream')
+          app.whenReady().then(async()=>{
+            const win = new BrowserWindow({show:false})
+            await win.loadFile('probe.html')
+            const ok=await win.webContents.executeJavaScript(`(async()=>{
+              const media=await navigator.mediaDevices.getUserMedia({audio:true})
+              const active=media.getAudioTracks()[0].readyState==='live'
+              media.getTracks().forEach(t=>t.stop())
+              return active && typeof RTCPeerConnection==='function'
+            })()`)
+            app.exit(ok?0:1)
+          }).catch(()=>app.exit(1))
+          '@ | Set-Content probe.cjs
+          '<title>Windows desktop test</title>' | Set-Content probe.html
+          $test = Start-Process .\runtime\electron.exe -ArgumentList "probe.cjs" -PassThru -Wait
+          if ($test.ExitCode -ne 0) { throw "Electron failed $($test.ExitCode)" }
